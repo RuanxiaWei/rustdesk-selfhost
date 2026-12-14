@@ -1,5 +1,5 @@
-﻿# rdsetup.ps1 — RustDesk 自建服务器一键安装（在家里台式机上以【管理员 PowerShell】粘贴执行）
-# 作用：安装 hbbs/hbbr → 防火墙放行 → 计划任务开机自启 → 生成密钥 → 配置本机 RustDesk 客户端 → 输出汇总信息
+﻿# rdsetup.ps1 — RustDesk 自建服务器一键安装（免输入版：zip 已随包附带，无需联网下载）
+# 由「一键安装.bat」调用，或直接在管理员 PowerShell 执行
 $ErrorActionPreference = "Stop"
 chcp 65001 | Out-Null
 
@@ -8,32 +8,38 @@ function Write-Step($msg) { Write-Host ""; Write-Host "=== $msg ===" -Foreground
 # ---------- 0. 管理员检查 ----------
 $cur = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (-not (New-Object Security.Principal.WindowsPrincipal($cur)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "错误：请用【管理员身份】运行 PowerShell 后再粘贴本脚本。" -ForegroundColor Red
-    Write-Host "方法：右键开始菜单 → 终端管理员 / Windows PowerShell(管理员)" -ForegroundColor Yellow
+    Write-Host "错误：需要管理员权限。请双击「一键安装.bat」而不是直接运行本脚本。" -ForegroundColor Red
     return
 }
 
 $dir = "C:\rustdesk-server"
-$zipUrl = "https://github.com/rustdesk/rustdesk-server/releases/download/1.1.16/rustdesk-server-windows-x86_64-unsigned.zip"
-$zip = "$env:TEMP\rustdesk-server.zip"
+# 优先使用脚本同目录下附带的 zip（免下载）；没有才联网下载兜底
+$zip = Join-Path $PSScriptRoot "rustdesk-server.zip"
+if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 11000000) { $zip = "$env:TEMP\rustdesk-server.zip" }
 
-# ---------- 1. 下载 ----------
-Write-Step "1/8 下载 rustdesk-server 1.1.16"
-New-Item -ItemType Directory -Force -Path $dir | Out-Null
-$ok = $false
-foreach ($i in 1..4) {
-    try {
-        curl.exe -sL --max-time 240 -o $zip $zipUrl
-        if ((Test-Path $zip) -and (Get-Item $zip).Length -gt 11000000) { $ok = $true; break }
-    } catch {}
-    Write-Host "  第 $i 次下载失败，重试..."
-    Start-Sleep 3
+# ---------- 1. 准备 zip ----------
+Write-Step "1/8 准备 rustdesk-server 程序包"
+if ((Test-Path $zip) -and (Get-Item $zip).Length -gt 11000000) {
+    Write-Host "  使用随包附带的 zip（免下载）: $zip"
+} else {
+    Write-Host "  本地无 zip，尝试联网下载（已内置 GitHub 直连 IP 修正）..."
+    $zipUrl = "https://github.com/rustdesk/rustdesk-server/releases/download/1.1.16/rustdesk-server-windows-x86_64-unsigned.zip"
+    $ok = $false
+    foreach ($i in 1..4) {
+        try {
+            curl.exe -sL --max-time 240 -o $zip --resolve "github.com:443:140.82.114.3" $zipUrl
+            if ((Test-Path $zip) -and (Get-Item $zip).Length -gt 11000000) { $ok = $true; break }
+        } catch {}
+        Write-Host "  第 $i 次下载失败，重试..."
+        Start-Sleep 3
+    }
+    if (-not $ok) { Write-Host "下载失败。建议用U盘/微信把完整部署包拷过来再跑。" -ForegroundColor Red; return }
 }
-if (-not $ok) { Write-Host "下载失败，请检查网络后重跑本脚本" -ForegroundColor Red; return }
-Write-Host "  下载完成: $((Get-Item $zip).Length) bytes"
+Write-Host "  zip 就绪: $((Get-Item $zip).Length) bytes"
 
 # ---------- 2. 解压 ----------
 Write-Step "2/8 解压到 $dir"
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $ex = "$env:TEMP\rdsrv-extract"
 Remove-Item $ex -Recurse -Force -ErrorAction SilentlyContinue
 Expand-Archive $zip $ex -Force
